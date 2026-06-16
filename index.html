@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Veritas AI - Agentic Fake News Detection System</title>
+    <meta name="description" content="An advanced fake news detection system using Large Language Models, agentic cross-referencing, and real-time fact-checking.">
+    <!-- Google Fonts: Outfit -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="static/css/style.css">
+</head>
+<body>
+    <!-- Background glow elements for futuristic aesthetic -->
+    <div class="bg-glow-1"></div>
+    <div class="bg-glow-2"></div>
+
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="logo-container">
+                    <i class="fa-solid fa-shield-halved logo-icon"></i>
+                    <div class="logo-pulse"></div>
+                </div>
+                <div class="brand-text">
+                    <h1>VERITAS AI</h1>
+                    <span>Agentic News Auditor</span>
+                </div>
+            </div>
+
+            <div class="sidebar-section">
+                <h2><i class="fa-solid fa-clock-rotate-left"></i> Analysis History</h2>
+                <div id="history-list" class="history-list">
+                    <!-- Loaded dynamically -->
+                    <div class="history-empty">
+                        <i class="fa-solid fa-folder-open"></i>
+                        <p>No past analyses yet.</p>
+                    </div>
+                </div>
+                <button id="btn-clear-history" class="btn btn-secondary btn-sm btn-full-width">
+                    <i class="fa-solid fa-trash-can"></i> Clear History
+                </button>
+            </div>
+
+            <div class="sidebar-footer">
+                <button id="btn-open-settings" class="btn btn-secondary btn-full-width">
+                    <i class="fa-solid fa-sliders"></i> System Settings
+                </button>
+                <div class="status-indicator">
+                    <span class="pulse-dot green"></span>
+                    <span id="api-status-text">Local Engine: Active</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <header class="app-header">
+                <div class="header-title">
+                    <h2>Fake News Detection System</h2>
+                    <p>Powered by Large Language Models & Agentic AI</p>
+                </div>
+                <div class="department-tag">
+                    <span>AITR - Department of Information Technology</span>
+                </div>
+            </header>
+
+            <div class="grid-layout">
+                <!-- Left Column: Input Form -->
+                <section class="panel glassmorphism input-panel">
+                    <div class="panel-header">
+                        <h3><i class="fa-solid fa-square-pen"></i> News Article Audit</h3>
+                        <p>Paste an article or use our pre-loaded presets to test the system.</p>
+                    </div>
+
+                    <!-- Presets Selector -->
+                    <div class="presets-container">
+                        <span class="preset-label">Test Presets:</span>
+                        <div id="presets-list" class="preset-pills">
+                            <!-- Loaded dynamically -->
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="news-title">Article Headline / Title</label>
+                        <input type="text" id="news-title" placeholder="Enter article headline..." required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="news-content">Article Content / Body</label>
+                        <textarea id="news-content" rows="12" placeholder="Paste the news article text here (minimum 30 words recommended)..." required></textarea>
+                        <div class="word-counter"><span id="char-count">0</span> chars</div>
+                    </div>
+
+                    <button id="btn-run-analysis" class="btn btn-primary btn-lg btn-full-width btn-glow">
+                        <i class="fa-solid fa-magnifying-glass-chart"></i> Run Agentic Analysis
+                    </button>
+                </section>
+
+                <!-- Right Column: Results & Agent Monitor -->
+                <section class="panel glassmorphism results-panel">
+                    <!-- Idle State -->
+                    <div id="state-idle" class="result-state active">
+                        <div class="idle-graphic">
+                            <div class="network-circle">
+                                <i class="fa-solid fa-brain brain-center"></i>
+                                <div class="node node-1"><i class="fa-solid fa-gears"></i></div>
+                                <div class="node node-2"><i class="fa-solid fa-language"></i></div>
+                                <div class="node node-3"><i class="fa-solid fa-globe"></i></div>
+                                <div class="node node-4"><i class="fa-solid fa-scale-balanced"></i></div>
+                            </div>
+                            <h3>Awaiting Article Audit</h3>
+                            <p>Enter a headline and body text, then click "Run Agentic Analysis" to initiate the multi-agent reasoning verification pipeline.</p>
+                        </div>
+                    </div>
+
+                    <!-- Loading / Agent Pipeline Feed State -->
+                    <div id="state-loading" class="result-state">
+                        <div class="loading-header">
+                            <div class="loader-spinner"></div>
+                            <h3>Agent Pipeline Executing</h3>
+                            <p>Intelligent agents are collaborating in real-time to analyze and cross-verify facts.</p>
+                        </div>
+                        <div class="agent-timeline">
+                            <div class="timeline-step" id="step-1">
+                                <div class="step-icon"><i class="fa-solid fa-gears"></i></div>
+                                <div class="step-details">
+                                    <h4>Preprocessing & Entity Extractor Agent</h4>
+                                    <p class="step-desc">Cleaning layout and identifying key proper nouns, organizations, and events...</p>
+                                </div>
+                                <div class="step-status"><i class="fa-solid fa-circle-notch fa-spin"></i></div>
+                            </div>
+                            <div class="timeline-step" id="step-2">
+                                <div class="step-icon"><i class="fa-solid fa-language"></i></div>
+                                <div class="step-details">
+                                    <h4>Linguistic Analysis Agent</h4>
+                                    <p class="step-desc">Analyzing syntax patterns, emotional bias, and clickbait triggers...</p>
+                                </div>
+                                <div class="step-status">Pending</div>
+                            </div>
+                            <div class="timeline-step" id="step-3">
+                                <div class="step-icon"><i class="fa-solid fa-magnifying-glass"></i></div>
+                                <div class="step-details">
+                                    <h4>Web Research Agent</h4>
+                                    <p class="step-desc">Querying Wikipedia databases for corroborating literature...</p>
+                                </div>
+                                <div class="step-status">Pending</div>
+                            </div>
+                            <div class="timeline-step" id="step-4">
+                                <div class="step-icon"><i class="fa-solid fa-scale-balanced"></i></div>
+                                <div class="step-details">
+                                    <h4>Cross-Referencing Agent</h4>
+                                    <p class="step-desc">Calculating mathematical semantic overlap and finding numeric discrepancies...</p>
+                                </div>
+                                <div class="step-status">Pending</div>
+                            </div>
+                            <div class="timeline-step" id="step-5">
+                                <div class="step-icon"><i class="fa-solid fa-gavel"></i></div>
+                                <div class="step-details">
+                                    <h4>Decision & Reasoner Agent</h4>
+                                    <p class="step-desc">Synthesizing final classification and composing comprehensive reports...</p>
+                                </div>
+                                <div class="step-status">Pending</div>
+                            </div>
+                        </div>
+                        <div class="agent-live-logs">
+                            <div class="logs-header">
+                                <span><i class="fa-solid fa-terminal"></i> Live Agent Console Logs</span>
+                            </div>
+                            <pre id="live-logs-terminal">Initializing pipeline...</pre>
+                        </div>
+                    </div>
+
+                    <!-- Success State -->
+                    <div id="state-results" class="result-state">
+                        <!-- Summary Header Banner -->
+                        <div class="result-summary-card" id="summary-card">
+                            <div class="summary-details">
+                                <div class="badge-wrapper">
+                                    <span class="badge" id="result-badge">REAL</span>
+                                </div>
+                                <h3 id="result-headline">NASA Perseverance Rover Discovers Organic Molecules</h3>
+                                <p class="result-meta">Audited on <span id="result-timestamp">June 12, 2026</span></p>
+                            </div>
+                            <div class="gauge-container">
+                                <svg class="progress-ring" width="100" height="100">
+                                    <circle class="progress-ring__background" stroke="#222f54" stroke-width="8" fill="transparent" r="40" cx="50" cy="50"/>
+                                    <circle class="progress-ring__circle" id="confidence-circle" stroke="#10b981" stroke-width="8" fill="transparent" r="40" cx="50" cy="50"/>
+                                </svg>
+                                <div class="gauge-text">
+                                    <span class="gauge-val" id="confidence-value">85%</span>
+                                    <span class="gauge-lbl">Confidence</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Mini Stats Grid -->
+                        <div class="stats-grid">
+                            <div class="stat-card">
+                                <span class="stat-lbl"><i class="fa-solid fa-spell-check"></i> Linguistic Trust</span>
+                                <span class="stat-val" id="ling-trust-val">80%</span>
+                                <div class="progress-bar-container">
+                                    <div class="progress-bar" id="ling-trust-bar" style="width: 80%"></div>
+                                </div>
+                            </div>
+                            <div class="stat-card">
+                                <span class="stat-lbl"><i class="fa-solid fa-square-check"></i> Fact-Verification Score</span>
+                                <span class="stat-val" id="fact-verify-val">90%</span>
+                                <div class="progress-bar-container">
+                                    <div class="progress-bar" id="fact-verify-bar" style="width: 90%"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Entities Extracted -->
+                        <div class="entities-container">
+                            <span class="entities-lbl">Extracted Entities:</span>
+                            <div class="entity-pills" id="result-entities">
+                                <!-- Loaded dynamically -->
+                            </div>
+                        </div>
+
+                        <!-- Navigation Tabs -->
+                        <div class="result-tabs">
+                            <button class="tab-btn active" data-tab="tab-explanation">
+                                <i class="fa-solid fa-message-code"></i> Explanation & Reasoning
+                            </button>
+                            <button class="tab-btn" data-tab="tab-claims">
+                                <i class="fa-solid fa-clipboard-list"></i> Factual Auditor
+                            </button>
+                            <button class="tab-btn" data-tab="tab-sources">
+                                <i class="fa-solid fa-bookmark"></i> Cited Sources
+                            </button>
+                        </div>
+
+                        <!-- Tab Content -->
+                        <div class="tab-content active" id="tab-explanation">
+                            <div class="markdown-body" id="explanation-body">
+                                <!-- Explanation text -->
+                            </div>
+                        </div>
+
+                        <div class="tab-content" id="tab-claims">
+                            <div class="claims-auditor">
+                                <p class="auditor-intro">The table below details specific sentences extracted from the article compared against findings in our knowledge repositories.</p>
+                                <div class="table-container">
+                                    <table>
+                                        <thead>
+                                            <tr>
+                                                <th>Article Statement</th>
+                                                <th>Wikipedia Evidence Match</th>
+                                                <th>Alignment</th>
+                                                <th>Status</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="claims-table-body">
+                                            <!-- Loaded dynamically -->
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="tab-content" id="tab-sources">
+                            <div class="sources-cites">
+                                <p class="sources-intro">The research agent fetched and referenced the following official encyclopedic sources for verification:</p>
+                                <ul class="sources-list" id="sources-list-container">
+                                    <!-- Loaded dynamically -->
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <!-- Settings Modal -->
+    <div class="modal" id="settings-modal">
+        <div class="modal-content glassmorphism">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-sliders"></i> System Configurations</h3>
+                <button class="modal-close" id="btn-close-settings">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="modal-desc">Configure API credentials and pipeline weights. If no OpenAI key is set, the system seamlessly triggers its local heuristic semantic analyzer, enabling offline audits.</p>
+                
+                <div class="form-group">
+                    <label for="openai-api-key">OpenAI API Key (Optional)</label>
+                    <div class="input-password-wrapper">
+                        <input type="password" id="openai-api-key" placeholder="sk-proj-...">
+                        <button class="btn-toggle-password" id="btn-toggle-key">
+                            <i class="fa-solid fa-eye"></i>
+                        </button>
+                    </div>
+                    <small class="form-help">Enter a key to use GPT-4o-mini to generate explainable, synthesized outputs. Your key is only stored locally in your browser session.</small>
+                </div>
+
+                <div class="form-group">
+                    <label>Agent Configuration Weights</label>
+                    <div class="weights-slider-container">
+                        <div class="weight-row">
+                            <span>Fact-Checking Agent weight:</span>
+                            <span class="weight-pct">70%</span>
+                        </div>
+                        <div class="weight-row">
+                            <span>Linguistic Critique Agent weight:</span>
+                            <span class="weight-pct">30%</span>
+                        </div>
+                    </div>
+                    <small class="form-help">Configured according to Conversation 069eaff9-a9f5: Factual mismatches contribute 70% weight towards a FAKE classification.</small>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button id="btn-save-settings" class="btn btn-primary">Save Configuration</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom JS -->
+    <script src="static/js/app.js"></script>
+</body>
+</html>
