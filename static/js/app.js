@@ -112,14 +112,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // FUNCTIONS
 
-    // Load presets from backend
+    // Detect if the app should run in serverless mode (e.g. on GitHub Pages)
+    function isServerlessMode() {
+        return window.location.hostname.endsWith('github.io') || 
+               window.location.protocol === 'file:' || 
+               localStorage.getItem('veritas_force_serverless') === 'true';
+    }
+
+    // Load presets
     async function fetchPresets() {
         try {
+            if (isServerlessMode()) {
+                presets = PRESETS;
+                renderPresets();
+                return;
+            }
             const res = await fetch('/api/presets');
+            if (!res.ok) throw new Error("Preset endpoint unavailable");
             presets = await res.json();
             renderPresets();
         } catch (err) {
-            console.error("Error fetching presets:", err);
+            console.warn("Falling back to serverless mode for presets:", err);
+            presets = PRESETS;
+            renderPresets();
         }
     }
 
@@ -207,6 +222,12 @@ document.addEventListener('DOMContentLoaded', () => {
     async function clearHistory() {
         if (!confirm("Are you sure you want to clear the entire verification history?")) return;
         try {
+            if (isServerlessMode()) {
+                clearLocalHistory();
+                fetchHistory();
+                switchState('idle');
+                return;
+            }
             const res = await fetch('/api/history/clear', { method: 'POST' });
             const data = await res.json();
             if (data.status === 'success') {
@@ -214,18 +235,29 @@ document.addEventListener('DOMContentLoaded', () => {
                 switchState('idle');
             }
         } catch (err) {
-            console.error("Error clearing history:", err);
+            console.warn("Clearing local history as fallback:", err);
+            clearLocalHistory();
+            fetchHistory();
+            switchState('idle');
         }
     }
 
     // Fetch and render history list
     async function fetchHistory() {
         try {
+            if (isServerlessMode()) {
+                const history = getLocalHistory();
+                renderHistory(history);
+                return;
+            }
             const res = await fetch('/api/history');
+            if (!res.ok) throw new Error("Server history failed");
             const history = await res.json();
             renderHistory(history);
         } catch (err) {
-            console.error("Error fetching history:", err);
+            console.warn("Falling back to local storage history:", err);
+            const history = getLocalHistory();
+            renderHistory(history);
         }
     }
 
@@ -271,6 +303,18 @@ document.addEventListener('DOMContentLoaded', () => {
         liveLogsTerminal.textContent = "Loading archived record from history database...\n";
         
         try {
+            if (isServerlessMode()) {
+                const data = getLocalHistoryDetail(id);
+                if (!data) {
+                    alert("Scan not found.");
+                    switchState('idle');
+                    return;
+                }
+                setTimeout(() => {
+                    displayResults(data);
+                }, 600);
+                return;
+            }
             const res = await fetch(`/api/history/${id}`);
             const data = await res.json();
             
@@ -284,8 +328,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 displayResults(data);
             }, 600);
         } catch (err) {
-            alert("Error loading history: " + err);
-            switchState('idle');
+            console.warn("Loading details from local storage as fallback:", err);
+            const data = getLocalHistoryDetail(id);
+            if (data) {
+                setTimeout(() => {
+                    displayResults(data);
+                }, 600);
+            } else {
+                alert("Error loading history: " + err);
+                switchState('idle');
+            }
         }
     }
 
@@ -321,13 +373,51 @@ document.addEventListener('DOMContentLoaded', () => {
         
         liveLogsTerminal.textContent = "[System] Triggering Agent Orchestrator pipeline...\n";
 
-        // We make the API call immediately, but we step through the logs visually in javascript
-        // to give a beautiful agent collaboration experience.
-        let analysisPromise = fetch('/api/analyze', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ title, content, api_key: apiKey })
-        }).then(res => res.json());
+        let analysisPromise;
+        if (isServerlessMode()) {
+            // Serverless client-side mode (simulates latency visually while calculations occur)
+            analysisPromise = (async () => {
+                // Initialize agents logic
+                const preRes = runPreprocessingAgent(content, []);
+                const lingRes = runLinguisticAnalysisAgent(content, title, []);
+                
+                // Let's get entities and fetch evidence asynchronously
+                const evidence = await runFactVerificationAgent(preRes.entities, []);
+                const crossRes = runCrossReferencingAgent(preRes.sentences, evidence, []);
+                
+                const decisionRes = await runDecisionAgent(title, content, lingRes, crossRes, apiKey, []);
+                
+                const sources = Object.keys(evidence).map(k => ({
+                    entity: k,
+                    title: evidence[k].source_title,
+                    url: evidence[k].url
+                }));
+                
+                return {
+                    classification: decisionRes.classification,
+                    confidence: decisionRes.confidence,
+                    final_score: decisionRes.finalScore,
+                    explanation: decisionRes.explanation,
+                    linguistic_score: lingRes.linguisticScore,
+                    clickbait_ratio: Math.round(lingRes.clickbaitRatio * 10000) / 100,
+                    caps_ratio: Math.round(lingRes.capsRatio * 10000) / 100,
+                    emotional_ratio: Math.round(lingRes.emotionalRatio * 10000) / 100,
+                    penalties: lingRes.penalties,
+                    fact_score: crossRes.factScore,
+                    entities: preRes.entities,
+                    claims: crossRes.claims,
+                    sources: sources,
+                    timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19)
+                };
+            })();
+        } else {
+            // Server-backed mode
+            analysisPromise = fetch('/api/analyze', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title, content, api_key: apiKey })
+            }).then(res => res.json());
+        }
 
         // Simulated logging progression matching backend logs
         try {
@@ -358,7 +448,7 @@ document.addEventListener('DOMContentLoaded', () => {
             updateStepState(4, false);
             appendConsoleLog("\n[Orchestrator] Spawning Decision & Reasoning Agent...\n[Decision Agent] Weighting findings: Facts (70%), Style (30%)...\n[Decision Agent] Compiling detailed explainability reporting...");
             
-            // Wait for backend to finish (if not already done)
+            // Wait for backend or client-side calculation to finish
             const result = await analysisPromise;
             
             if (result.error) {
@@ -368,7 +458,12 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             
             updateStepState(4, true);
-            appendConsoleLog("\n[Orchestrator] --- Pipeline execution completed. Writing findings to database. ---");
+            appendConsoleLog(`\n[Orchestrator] --- Pipeline execution completed. Writing findings to ${isServerlessMode() ? 'local storage' : 'database'}. ---`);
+            
+            if (isServerlessMode()) {
+                const scanId = saveLocalScan(title, content, result);
+                result.id = scanId;
+            }
             
             // Brief pause to show completion, then show dashboard
             await delay(800);
@@ -543,5 +638,720 @@ document.addEventListener('DOMContentLoaded', () => {
         html = html.replace(/\n/g, '<br>');
         
         return html;
+    }
+
+    // ==========================================================================
+    // Client-Side Serverless Agent Engine Fallback Code
+    // ==========================================================================
+
+    const PRESETS = [
+        {
+            "id": "real",
+            "title": "NASA's Perseverance Rover Discovers Diverse Organic Molecules on Mars",
+            "category": "Real News",
+            "excerpt": "NASA's Perseverance rover has found evidence of a diverse variety of organic compounds in Jezero Crater, the ancient lake basin on Mars...",
+            "content": "NASA's Perseverance rover has found evidence of a diverse variety of organic compounds in Jezero Crater, the ancient lake basin on Mars. Using its SHERLOC instrument, the rover analyzed rock samples from two distinct formations, revealing chemical signatures that suggest a complex geochemical history. The findings, published in the journal Nature, indicate that Mars once possessed the building blocks for life. However, NASA scientists cautioned that these organic molecules could have formed through non-biological processes, and further analysis by returning the samples to Earth is required."
+        },
+        {
+            "id": "fake",
+            "title": "SECRET: COVID-19 Vaccine Contains Tracking Microchips Warns Top Scientist",
+            "category": "Fake News / Sensational",
+            "excerpt": "A shocking leak from a classified intelligence briefing has exposed a massive global conspiracy...",
+            "content": "A shocking leak from a classified intelligence briefing has exposed a massive global conspiracy. According to Dr. Marcus Vance, a top rogue scientist, the COVID-19 vaccines distributed globally contain nano-scale liquid microchips. The secret microchips are designed to track citizens via 5G cellular networks. The report claims the tracking system went online in December 2021 and has already activated in over 4 billion people worldwide. Medical establishments are trying to keep this horrifying proof hidden, but the truth is now revealed."
+        },
+        {
+            "id": "misleading",
+            "title": "James Webb Space Telescope Cost Reaches $50 Billion in 2024",
+            "category": "Misleading / Numerical Mismatch",
+            "excerpt": "Sources within the aerospace agency reveal that the total operational and maintenance budget for the telescope has reached $50 billion...",
+            "content": "The James Webb Space Telescope (JWST), built by NASA and launched into orbit to observe the early universe, has reported a staggering new development. Sources within the aerospace agency reveal that the total operational and maintenance budget for the telescope has officially reached $50 billion as of June 2024. This massive spike makes it the most expensive scientific instrument in human history, surpassing all previous estimates by over 400%. Analysts warn that this financial drain might force NASA to shut down other critical deep-space programs."
+        },
+        {
+            "id": "unverified",
+            "title": "Mayor of Smallville Announces New Community Garden Project",
+            "category": "Unverified Local News",
+            "excerpt": "Local authorities in the small town of Smallville have announced the launch of a new community garden project on Oak Street...",
+            "content": "Local authorities in the small town of Smallville have announced the launch of a new community garden project on Oak Street. Mayor Timothy Miller stated that the initiative aims to promote sustainable urban farming and provide fresh organic produce to local residents. The garden is scheduled to open in September 2026 and will feature twenty raised beds, a rainwater collection system, and a composting station. Volunteers from the Smallville High School environmental club will help manage the plot."
+        }
+    ];
+
+    const STOPWORDS = new Set([
+        'the', 'a', 'an', 'and', 'but', 'or', 'for', 'nor', 'on', 'at', 'to', 'from',
+        'by', 'in', 'out', 'over', 'under', 'again', 'further', 'then', 'once',
+        'here', 'there', 'when', 'where', 'why', 'how', 'all', 'any', 'both', 'each',
+        'few', 'more', 'most', 'other', 'some', 'such', 'no', 'not', 'only',
+        'own', 'same', 'so', 'than', 'too', 'very', 's', 't', 'can', 'will', 'just',
+        'should', 'now', 'i', 'me', 'my', 'myself', 'we', 'our', 'ours', 'ourselves',
+        'you', "you're", "you've", "you'll", "you'd", 'your', 'yours', 'yourself', 'yourselves',
+        'he', 'him', 'his', 'himself', 'she', "she's", 'her', 'hers', 'herself', 'it',
+        "it's", 'its', 'itself', 'they', 'them', 'their', 'theirs', 'themselves',
+        'what', 'which', 'who', 'whom', 'this', 'that', "that'll", 'these', 'those',
+        'am', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had',
+        'having', 'do', 'does', 'did', 'doing', 'would', 'should', 'could', 'ought',
+        "i'm", "you're", "he's", "she's", "it's", "we're", "they're", "i've",
+        "you've", "we've", "they've", "i'd", "you'd", "he'd", "she'd", "we'd",
+        "they'd", "i'll", "you'll", "he'll", "she'll", "we'll", "they'll",
+        "isn't", "aren't", "wasn't", "weren't", "hasn't", "haven't", "hadn't",
+        "doesn't", "don't", "didn't", "won't", "wouldn't", "shan't", "shouldn't",
+        "can't", "cannot", "couldn't", "mustn't", "let's", "that's", "who's",
+        "what's", "here's", "there's", "when's", "where's", "why's", "how's",
+        'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+        'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+        'september', 'october', 'november', 'december', 'said', 'says', 'reported',
+        'according', 'also', 'would', 'could', 'people', 'new', 'one', 'two', 'three'
+    ]);
+
+    const SENSATIONAL_WORDS = new Set([
+        'shocking', 'unbelievable', 'secret', 'miracle', 'conspiracy', 'scandal', 
+        'exposed', 'insane', 'destroy', 'tragic', 'horrifying', 'leak', 'revealed',
+        'warns', 'terrifying', 'warning', 'must see', 'viral', 'proof', 'proven', 
+        'hoax', 'coincidence', "they don't want you to know", 'classified', 'guaranteed'
+    ]);
+
+    // Local Storage database history helpers
+    function getLocalHistory() {
+        const data = localStorage.getItem('veritas_scan_history');
+        if (!data) return [];
+        try {
+            const history = JSON.parse(data);
+            return history.map(item => ({
+                id: item.id,
+                title: item.title,
+                classification: item.classification,
+                confidence: item.confidence,
+                timestamp: item.timestamp
+            })).sort((a, b) => b.id - a.id);
+        } catch (e) {
+            console.error("Failed to parse local history:", e);
+            return [];
+        }
+    }
+
+    function getLocalHistoryDetail(id) {
+        const data = localStorage.getItem('veritas_scan_history');
+        if (!data) return null;
+        try {
+            const history = JSON.parse(data);
+            return history.find(item => item.id === id) || null;
+        } catch (e) {
+            console.error("Failed to parse local history details:", e);
+            return null;
+        }
+    }
+
+    function saveLocalScan(title, content, result) {
+        const data = localStorage.getItem('veritas_scan_history');
+        let history = [];
+        if (data) {
+            try {
+                history = JSON.parse(data);
+            } catch (e) {
+                history = [];
+            }
+        }
+        const newId = history.length > 0 ? Math.max(...history.map(item => item.id)) + 1 : 1;
+        const scan = {
+            id: newId,
+            title: title,
+            content: content,
+            classification: result.classification,
+            confidence: result.confidence,
+            fact_score: result.fact_score,
+            linguistic_score: result.linguistic_score,
+            explanation: result.explanation,
+            sources: result.sources,
+            claims: result.claims,
+            timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19)
+        };
+        history.push(scan);
+        localStorage.setItem('veritas_scan_history', JSON.stringify(history));
+        return newId;
+    }
+
+    function clearLocalHistory() {
+        localStorage.removeItem('veritas_scan_history');
+    }
+
+    // Tokenization and Similarity Calculations
+    function tokenize(text) {
+        return text.toLowerCase().match(/\b\w+\b/g) || [];
+    }
+
+    function computeSentenceSimilarity(sentence1, sentence2) {
+        const words1 = tokenize(sentence1);
+        const words2 = tokenize(sentence2);
+        
+        if (words1.length === 0 || words2.length === 0) return 0.0;
+        
+        function getFeatures(words, rawText) {
+            const features = {};
+            words.forEach(w => {
+                features[w] = (features[w] || 0) + 1;
+            });
+            const textLower = rawText.toLowerCase();
+            for (let i = 0; i < textLower.length - 3; i++) {
+                const gram = textLower.substring(i, i + 3);
+                features[gram] = (features[gram] || 0) + 0.5;
+            }
+            return features;
+        }
+        
+        const feat1 = getFeatures(words1, sentence1);
+        const feat2 = getFeatures(words2, sentence2);
+        
+        let dot = 0.0;
+        for (const key in feat1) {
+            if (key in feat2) {
+                dot += feat1[key] * feat2[key];
+            }
+        }
+        
+        let norm1Sq = 0.0;
+        for (const key in feat1) {
+            norm1Sq += feat1[key] * feat1[key];
+        }
+        
+        let norm2Sq = 0.0;
+        for (const key in feat2) {
+            norm2Sq += feat2[key] * feat2[key];
+        }
+        
+        const norm1 = Math.sqrt(norm1Sq);
+        const norm2 = Math.sqrt(norm2Sq);
+        
+        if (norm1 === 0.0 || norm2 === 0.0) return 0.0;
+        
+        return dot / (norm1 * norm2);
+    }
+
+    // Agent 1: Preprocessing & Entity Extraction
+    function runPreprocessingAgent(text, logs) {
+        const cleaned = text.replace(/\s+/g, ' ').trim();
+        const sentences = cleaned.split(/(?<!\w\.\w.)(?<![A-Z][a-z]\.)(?<=\.|\?)\s/g).filter(s => s.trim().length > 0);
+        const extracted = [];
+        
+        sentences.forEach(sentence => {
+            const wordsInSentence = sentence.match(/\b\w+\b/g) || [];
+            const capitalizedIndices = [];
+            wordsInSentence.forEach((w, idx) => {
+                if (w && w[0] === w[0].toUpperCase() && w[0].match(/[A-Z]/)) {
+                    if (idx === 0 && STOPWORDS.has(w.toLowerCase())) return;
+                    capitalizedIndices.push(idx);
+                }
+            });
+            
+            if (capitalizedIndices.length > 0) {
+                const groups = [];
+                let currentGroup = [capitalizedIndices[0]];
+                for (let i = 1; i < capitalizedIndices.length; i++) {
+                    const idx = capitalizedIndices[i];
+                    const lastIdx = currentGroup[currentGroup.length - 1];
+                    if (idx === lastIdx + 1) {
+                        currentGroup.push(idx);
+                    } else if (idx === lastIdx + 2 && ['of', 'and', 'the', 'for', 'in'].includes(wordsInSentence[idx - 1].toLowerCase())) {
+                        currentGroup.push(idx - 1);
+                        currentGroup.push(idx);
+                    } else {
+                        groups.push(currentGroup);
+                        currentGroup = [idx];
+                    }
+                }
+                groups.push(currentGroup);
+                
+                groups.forEach(g => {
+                    const entity = g.map(i => wordsInSentence[i]).join(" ");
+                    const entityClean = entity.replace(/^[.,()&\-\s]+|[.,()&\-\s]+$/g, '');
+                    if (entityClean.length > 2 && !STOPWORDS.has(entityClean.toLowerCase())) {
+                        extracted.push(entityClean);
+                    }
+                });
+            }
+        });
+        
+        const freq = {};
+        extracted.forEach(ent => {
+            freq[ent] = (freq[ent] || 0) + 1;
+        });
+        
+        const topEntities = Object.keys(freq)
+            .sort((a, b) => freq[b] - freq[a])
+            .slice(0, 5);
+            
+        const cleanedSentences = sentences.map(s => s.trim()).filter(s => s.length > 10);
+        return {
+            cleanedText: cleaned,
+            entities: topEntities,
+            sentences: cleanedSentences
+        };
+    }
+
+    // Agent 2: Linguistic Analysis
+    function runLinguisticAnalysisAgent(text, title, logs) {
+        const exclamationCount = (text.match(/!/g) || []).length + (title.match(/!/g) || []).length;
+        const questionCount = (text.match(/\?/g) || []).length + (title.match(/\?/g) || []).length;
+        
+        const words = tokenize(text + " " + title);
+        const sensationalFound = words.filter(w => SENSATIONAL_WORDS.has(w));
+        const sensationalRatio = sensationalFound.length / Math.max(words.length, 1);
+        
+        const capsWordsAll = (text + " " + title).match(/\b[A-Z]{3,}\b/g) || [];
+        const capsExclusions = new Set(['USA', 'UK', 'UN', 'CEO', 'NATO', 'WHO', 'AI', 'FBI', 'CIA', 'NASA']);
+        const capsWords = capsWordsAll.filter(w => !capsExclusions.has(w));
+        const capsRatio = capsWords.length / Math.max(words.length, 1);
+        
+        const emotionalRegex = /\b(amazing|worst|best|horrible|terrible|disastrous|incredible|unprecedented|massive|huge|complete|absolute|totally|clearly|obviously|definitely)\b/gi;
+        const emotionalWords = (text.toLowerCase().match(emotionalRegex) || []);
+        const emotionalRatio = emotionalWords.length / Math.max(words.length, 1);
+        
+        let credibilityScore = 100;
+        const penalties = [];
+        
+        if (exclamationCount > 2) {
+            const penalty = Math.min(exclamationCount * 4, 15);
+            credibilityScore -= penalty;
+            penalties.push(`Excessive exclamation marks (${exclamationCount} detected) indicating emotional exaggeration [-${penalty} pts]`);
+        }
+        
+        if (sensationalFound.length > 0) {
+            const penalty = Math.min(sensationalFound.length * 5, 20);
+            credibilityScore -= penalty;
+            const uniqueSensational = Array.from(new Set(sensationalFound));
+            penalties.push(`Sensationalist vocabulary found: ${uniqueSensational.slice(0, 4).join(', ')} [-${penalty} pts]`);
+        }
+        
+        if (capsWords.length > 3) {
+            const penalty = Math.min(capsWords.length * 3, 15);
+            credibilityScore -= penalty;
+            penalties.push(`All-caps words ('screaming') detected: ${capsWords.slice(0, 4).join(', ')} [-${penalty} pts]`);
+        }
+        
+        if (emotionalWords.length > 4) {
+            const penalty = Math.min(emotionalWords.length * 2, 10);
+            credibilityScore -= penalty;
+            penalties.push(`Highly emotional/subjective language patterns detected [-${penalty} pts]`);
+        }
+        
+        if (words.length < 30) {
+            credibilityScore -= 15;
+            penalties.push("Article is extremely short (under 30 words), lacking contextual details [-15 pts]");
+        }
+        
+        credibilityScore = Math.max(Math.min(credibilityScore, 100), 10);
+        return {
+            linguisticScore: credibilityScore,
+            penalties: penalties,
+            clickbaitRatio: sensationalRatio,
+            capsRatio: capsRatio,
+            emotionalRatio: emotionalRatio
+        };
+    }
+
+    // Agent 3: Fact Gathering (CORS Wikipedia Search)
+    async function runFactVerificationAgent(entities, logs) {
+        const evidence = {};
+        if (!entities || entities.length === 0) return evidence;
+        
+        for (const entity of entities) {
+            try {
+                const searchUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(entity)}&limit=3&namespace=0&format=json&origin=*`;
+                const searchRes = await fetch(searchUrl);
+                const searchData = await searchRes.json();
+                
+                if (!searchData || !searchData[1] || searchData[1].length === 0) continue;
+                
+                const bestTitle = searchData[1][0];
+                const extractUrl = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles=${encodeURIComponent(bestTitle)}&format=json&origin=*`;
+                const extractRes = await fetch(extractUrl);
+                const extractData = await extractRes.json();
+                
+                const pages = extractData.query.pages;
+                const pageId = Object.keys(pages)[0];
+                
+                if (pageId === "-1" || !pages[pageId].extract) continue;
+                
+                const extractText = pages[pageId].extract;
+                const summarySentences = extractText.split(/(?<!\w\.\w.)(?<![A-Z][a-z]\.)(?<=\.|\?)\s/g).slice(0, 6).join(" ");
+                
+                evidence[entity] = {
+                    source_title: bestTitle,
+                    summary: summarySentences,
+                    url: `https://en.wikipedia.org/wiki/${bestTitle.replace(/ /g, '_')}`
+                };
+            } catch (e) {
+                console.error(`Wikipedia API search error for ${entity}:`, e);
+            }
+        }
+        return evidence;
+    }
+
+    // Agent 4: Cross Referencing & Similarity
+    function runCrossReferencingAgent(newsSentences, evidence, logs) {
+        const verifiedClaims = [];
+        let overallSupportScore = 0.0;
+        let comparisonsMade = 0;
+        
+        const evidenceKeys = Object.keys(evidence);
+        if (evidenceKeys.length === 0) {
+            return {
+                claims: [],
+                factScore: 50.0,
+                unverifiedStatus: true
+            };
+        }
+        
+        newsSentences.forEach(sentence => {
+            const sentenceClean = sentence.trim();
+            if (tokenize(sentenceClean).length < 6) return;
+            
+            let bestMatch = null;
+            let bestScore = 0.0;
+            let matchedEntity = null;
+            
+            evidenceKeys.forEach(entity => {
+                const data = evidence[entity];
+                const wikiSummary = data.summary;
+                const wikiSentences = wikiSummary.split(/(?<!\w\.\w.)(?<![A-Z][a-z]\.)(?<=\.|\?)\s/g);
+                
+                wikiSentences.forEach(wikiSent => {
+                    const score = computeSentenceSimilarity(sentenceClean, wikiSent);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestMatch = wikiSent;
+                        matchedEntity = entity;
+                    }
+                });
+            });
+            
+            if (bestScore >= 0.22) {
+                comparisonsMade++;
+                let status = "UNVERIFIED";
+                let mismatchReason = null;
+                
+                const numRegex = /\b\d+(?:[\.,]\d+)?\b/g;
+                const newsNumbers = new Set(sentenceClean.match(numRegex) || []);
+                const wikiNumbers = new Set(bestMatch.match(numRegex) || []);
+                
+                if (newsNumbers.size > 0 && wikiNumbers.size > 0) {
+                    const mismatches = [];
+                    newsNumbers.forEach(num => {
+                        if (!wikiNumbers.has(num)) {
+                            mismatches.push(num);
+                        }
+                    });
+                    
+                    let criticalMismatch = false;
+                    for (let i = 0; i < mismatches.length; i++) {
+                        const num = mismatches[i];
+                        if ((num.length === 4 && /^\d+$/.test(num)) || (num.length > 1 && num !== '1')) {
+                            let similarFound = false;
+                            wikiNumbers.forEach(wNum => {
+                                if (wNum.includes(num) || num.includes(wNum)) similarFound = true;
+                            });
+                            if (!similarFound) {
+                                criticalMismatch = true;
+                                mismatchReason = `Numerical conflict detected: Article claims '${num}' but source states '${Array.from(wikiNumbers).join(', ')}'`;
+                                break;
+                            }
+                        }
+                    }
+                    
+                    if (criticalMismatch) {
+                        status = "DISPUTED";
+                        overallSupportScore += 0.1;
+                    } else {
+                        status = "VERIFIED";
+                        overallSupportScore += 1.0;
+                    }
+                } else {
+                    if (bestScore > 0.38) {
+                        status = "VERIFIED";
+                        overallSupportScore += 1.0;
+                    } else {
+                        status = "WEAK SUPPORT";
+                        overallSupportScore += 0.6;
+                    }
+                }
+                
+                verifiedClaims.push({
+                    claim: sentenceClean,
+                    supporting_evidence: bestMatch,
+                    similarity: Math.round(bestScore * 1000) / 10,
+                    status: status,
+                    mismatch_reason: mismatchReason,
+                    entity: matchedEntity,
+                    source_url: evidence[matchedEntity].url
+                });
+            }
+        });
+        
+        let factScore = 50.0;
+        let unverifiedStatus = true;
+        
+        if (comparisonsMade > 0) {
+            unverifiedStatus = false;
+            factScore = (overallSupportScore / comparisonsMade) * 100;
+            factScore = Math.max(Math.min(factScore, 98.0), 10.0);
+        }
+        
+        return {
+            claims: verifiedClaims,
+            factScore: Math.round(factScore * 10) / 10,
+            unverifiedStatus: unverifiedStatus
+        };
+    }
+
+    // Agent 5: Synthesis & Report Writer
+    async function runDecisionAgent(title, text, linguisticData, factData, apiKey, logs) {
+        const linguisticScore = linguisticData.linguisticScore;
+        const factScore = factData.factScore;
+        const isUnverified = factData.unverifiedStatus;
+        
+        let finalScore = 50.0;
+        let confidence = 50.0;
+        let classification = "UNVERIFIED";
+        
+        if (isUnverified) {
+            finalScore = (linguisticScore * 0.4) + (50 * 0.6);
+            confidence = finalScore;
+            classification = "UNVERIFIED";
+        } else {
+            const disputedCount = factData.claims.filter(c => c.status === "DISPUTED").length;
+            finalScore = (factScore * 0.7) + (linguisticScore * 0.3);
+            
+            if (disputedCount > 0) {
+                const penalty = Math.min(disputedCount * 15, 40);
+                finalScore = Math.max(finalScore - penalty, 10.0);
+            }
+            
+            if (finalScore >= 70) {
+                classification = "REAL";
+                confidence = finalScore;
+            } else if (finalScore >= 40) {
+                classification = "POTENTIALLY MISLEADING";
+                confidence = 100 - Math.abs(finalScore - 50) * 2;
+                confidence = Math.max(Math.min(confidence, 90.0), 50.0);
+            } else {
+                classification = "FAKE";
+                confidence = 100 - finalScore;
+                confidence = Math.max(Math.min(confidence, 99.0), 60.0);
+            }
+        }
+        
+        finalScore = Math.round(finalScore * 10) / 10;
+        confidence = Math.round(confidence * 10) / 10;
+        
+        let explanation = "";
+        if (apiKey) {
+            explanation = await callLLMExplanation(title, text, classification, confidence, linguisticData, factData, apiKey);
+            if (!explanation || explanation.startsWith("Error") || explanation.startsWith("Exception")) {
+                explanation = generateLocalExplanation(classification, confidence, linguisticData, factData);
+            }
+        } else {
+            explanation = generateLocalExplanation(classification, confidence, linguisticData, factData);
+        }
+        
+        return {
+            classification: classification,
+            confidence: confidence,
+            finalScore: finalScore,
+            explanation: explanation
+        };
+    }
+
+    function generateLocalExplanation(classification, confidence, linguisticData, factData) {
+        const penalties = linguisticData.penalties;
+        const claims = factData.claims;
+        
+        const verifiedCount = claims.filter(c => c.status === "VERIFIED").length;
+        const disputedCount = claims.filter(c => c.status === "DISPUTED").length;
+        const weakCount = claims.filter(c => c.status === "WEAK SUPPORT").length;
+        
+        const paragraphs = [];
+        
+        if (classification === "REAL") {
+            paragraphs.push(
+                `### Analysis Overview\n` +
+                `The system has classified this article as **REAL** with a confidence score of **{confidence}%**. ` +
+                `Our multi-agent verification system cross-referenced key claims against public knowledge bases ` +
+                `and found strong factual alignment with zero major contradictions.`
+            );
+            
+            let factDesc = `Out of the claims analyzed, ${verifiedCount} were directly verified by Wikipedia records`;
+            if (weakCount > 0) {
+                factDesc += ` and ${weakCount} claims showed moderate semantic alignment`;
+            }
+            factDesc += `. This strong factual backing suggests a highly credible report.`;
+            paragraphs.push(`### Fact-Verification Synthesis\n${factDesc}`);
+            
+            if (linguisticData.linguisticScore >= 80) {
+                paragraphs.push(
+                    `### Linguistic Quality\n` +
+                    `The language structure is professional, objective, and neutral. ` +
+                    `There are no indicators of clickbait, sensational vocabulary, or emotional manipulation, ` +
+                    `which is typical of standard objective journalism.`
+                );
+            } else {
+                paragraphs.push(
+                    `### Linguistic Quality\n` +
+                    `While the facts align with verified sources, the writing contains some stylistic elements ` +
+                    `that are slightly subjective or sensational. Examples include: ` + 
+                    penalties.slice(0, 2).map(p => p.split(" [")[0]).join("; ") + "."
+                );
+            }
+        } else if (classification === "FAKE") {
+            paragraphs.push(
+                `### Analysis Overview\n` +
+                `The system has classified this article as **FAKE** with a confidence score of **{confidence}%**. ` +
+                `This decision was triggered by a high level of factual contradictions and/or severe clickbait markers ` +
+                `that are characteristic of misinformation campaigns.`
+            );
+            
+            if (disputedCount > 0) {
+                const disputedDetails = [];
+                claims.forEach(c => {
+                    if (c.status === "DISPUTED" && c.mismatch_reason) {
+                        disputedDetails.push(`**Claim**: "${c.claim.substring(0, 80)}..." — *${c.mismatch_reason}*`);
+                    }
+                });
+                paragraphs.push(
+                    `### Fact-Verification Synthesis\n` +
+                    `Our agents discovered **${disputedCount} direct factual contradictions** against historical records:\n\n` + 
+                    disputedDetails.slice(0, 3).map(d => `- ${d}`).join("\n")
+                );
+            } else {
+                paragraphs.push(
+                    `### Fact-Verification Synthesis\n` +
+                    `No direct verification support could be established for the claims made in this text. ` +
+                    `The core narrative is entirely unsupported by verified encyclopedic database records, ` +
+                    `strongly pointing to a fabricated story.`
+                );
+            }
+            
+            if (penalties.length > 0) {
+                paragraphs.push(
+                    `### Linguistic Anomalies & Clickbait Indicators\n` +
+                    `The text displays classic linguistic manipulation triggers:\n` + 
+                    penalties.slice(0, 3).map(p => `- ${p}`).join("\n")
+                );
+            }
+        } else if (classification === "POTENTIALLY MISLEADING") {
+            paragraphs.push(
+                `### Analysis Overview\n` +
+                `The system has classified this article as **POTENTIALLY MISLEADING** with a confidence score of **{confidence}%**. ` +
+                `This category represents stories that mix verified factual events with exaggerated claims, ` +
+                `unsupported context, or emotionally charged headlines.`
+            );
+            
+            paragraphs.push(
+                `### Fact-Verification Synthesis\n` +
+                `Our analysis indicates a hybrid factual landscape. While ${verifiedCount} claim(s) matched historical facts, ` +
+                `we identified ${disputedCount} disputed claim(s) and ${weakCount} claim(s) lacking clear supporting references. ` +
+                `This suggests the article takes a real event but distorts critical details (such as dates, costs, or statistics).`
+            );
+            
+            if (penalties.length > 0) {
+                paragraphs.push(
+                    `### Linguistic & Bias Assessment\n` +
+                    `The article employs persuasive or biased linguistic techniques to sway the reader's opinion:\n` + 
+                    penalties.slice(0, 3).map(p => `- ${p}`).join("\n")
+                );
+            }
+        } else {
+            paragraphs.push(
+                `### Analysis Overview\n` +
+                `The system has designated this article as **UNVERIFIED** with a confidence score of **{confidence}%**. ` +
+                `Our verification agents were unable to find credible, matching records for the entities mentioned ` +
+                `in our databases or public portals.`
+            );
+            
+            paragraphs.push(
+                `### Fact-Verification Synthesis\n` +
+                `Because the entities extracted from the article (e.g. newer names, localized incidents, or highly obscure topics) ` +
+                `do not exist in standard Wikipedia databases, we cannot confirm nor deny the facts. ` +
+                `Readers are advised to check local news outlets or official governmental portals.`
+            );
+            
+            if (penalties.length > 0) {
+                paragraphs.push(
+                    `### Style & Readability Assessment\n` +
+                    `Although facts remain unverified, our linguistic analysis detected the following stylistic markers:\n` + 
+                    penalties.slice(0, 2).map(p => `- ${p}`).join("\n")
+                );
+            } else {
+                paragraphs.push(
+                    `### Style & Readability Assessment\n` +
+                    `Linguistic indicators appear standard, structured, and objective. ` +
+                    `The news is written in an informative tone, but remains unverified due to the lack of external records.`
+                );
+            }
+        }
+        
+        return paragraphs.map(p => p.replace(/{confidence}/g, confidence)).join("\n\n");
+    }
+
+    async function callLLMExplanation(title, text, classification, confidence, linguisticData, factData, apiKey) {
+        const url = "https://api.openai.com/v1/chat/completions";
+        const headers = {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${apiKey}`
+        };
+        
+        const prompt = `
+You are the Decision & Reasoning Agent in a Fake News Detection System.
+A news article has been analyzed by prior agents:
+
+Title: ${title}
+Article Excerpt: ${text.substring(0, 800)}...
+
+Linguistic Analysis results:
+- Linguistic Credibility Score: ${linguisticData.linguisticScore}/100
+- Clickbait Ratio: ${linguisticData.clickbaitRatio}
+- Caps Ratio: ${linguisticData.capsRatio}
+- Emotional Ratio: ${linguisticData.emotionalRatio}
+- Style Anomalies: ${JSON.stringify(linguisticData.penalties)}
+
+Fact Verification results:
+- Fact Score: ${factData.factScore}/100
+- Claims Verified: ${JSON.stringify(factData.claims.map(c => ({claim: c.claim.substring(0, 60), status: c.status, evidence_matched: c.supporting_evidence.substring(0, 80)})))}
+
+Final Classification decided by the system:
+Classification: ${classification}
+Confidence: ${confidence}%
+
+Generate an elegant, professional, and explainable output report in markdown format justifying this classification.
+Include three distinct sections:
+1. **Analysis Overview**: Summarize the system's finding, explaining the main reasons for the ${classification} rating.
+2. **Fact-Verification Synthesis**: Synthesize how the claims in the article match or contradict the Wikipedia facts, highlighting any specific numeric or historical discrepancies.
+3. **Linguistic & Tone Assessment**: Critique the writing style, sensationalism, and use of clickbait tags.
+
+Make it sound highly intelligent, objective, and structured.
+`;
+        
+        const payload = {
+            model: "gpt-4o-mini",
+            messages: [
+                {role: "system", content: "You are a helpful AI assistant explaining fake news analysis findings."},
+                {role: "user", content: prompt}
+            ],
+            temperature: 0.3,
+            max_tokens: 700
+        };
+        
+        try {
+            const res = await fetch(url, {
+                method: 'POST',
+                headers: headers,
+                body: JSON.stringify(payload)
+            });
+            if (res.status === 200) {
+                const data = await res.json();
+                return data.choices[0].message.content;
+            } else {
+                const errText = await res.text();
+                return `Error from LLM API: Status ${res.status} - ${errText}`;
+            }
+        } catch (e) {
+            return `Exception while invoking LLM API: ${e.message}`;
+        }
     }
 });

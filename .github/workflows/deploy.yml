@@ -1,0 +1,39 @@
+name: Deploy Veritas AI to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    concurrency: ci-${{ github.ref }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Build Static Site
+        run: |
+          mkdir -p build
+          python -c "
+          with open('templates/index.html', 'r', encoding='utf-8') as f:
+              html = f.read()
+          html = html.replace(\"{{ url_for('static', filename='css/style.css') }}\", \"static/css/style.css\")
+          html = html.replace(\"{{ url_for('static', filename='js/app.js') }}\", \"static/js/app.js\")
+          with open('build/index.html', 'w', encoding='utf-8') as f:
+              f.write(html)
+          "
+          cp -r static build/static
+
+      - name: Deploy to GitHub Pages Branch
+        uses: peaceiris/actions-gh-pages@v3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: build
+          publish_branch: gh-pages
+          keep_files: false
+          allow_empty_commit: false

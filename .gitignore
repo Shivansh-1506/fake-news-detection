@@ -18,3 +18,6 @@ env/
 # IDE files
 .vscode/
 .idea/
+
+# Local builds
+build/
